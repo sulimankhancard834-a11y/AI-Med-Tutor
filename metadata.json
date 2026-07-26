@@ -1,0 +1,6 @@
+{
+  "name": "Echo Tutor",
+  "description": "An AI-powered echocardiography tutor for students at KMU IHS Swabi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
