@@ -55,11 +55,19 @@ class MainActivity : ComponentActivity() {
         var currentScreen by remember { mutableStateOf("home") }
         
         if (currentScreen == "home") {
-            HomeScreen(onStart = { currentScreen = "chat" })
+            HomeScreen(onStart = { currentScreen = "mode_selection" })
+        } else if (currentScreen == "mode_selection") {
+            ModeSelectionScreen(onModeSelected = { mode -> 
+                viewModel.setMode(mode)
+                currentScreen = "chat"
+            })
         } else {
             Scaffold(
               modifier = Modifier.fillMaxSize(),
-              topBar = { TopBar(onDeleteChat = { viewModel.clearChat() }) },
+              topBar = { TopBar(
+                  onDeleteChat = { viewModel.clearChat() },
+                  onBack = { currentScreen = "mode_selection" }
+              ) },
               bottomBar = { 
                 InputArea(
                     onSend = { text -> viewModel.sendMessage(text) },
@@ -70,7 +78,6 @@ class MainActivity : ComponentActivity() {
             ) { innerPadding ->
               ChatScreen(
                   state = state,
-                  onQuickSuggestionClick = { text -> viewModel.sendMessage(text) },
                   modifier = Modifier
                       .padding(innerPadding)
                       .fillMaxSize()
@@ -136,7 +143,75 @@ fun HomeScreen(onStart: () -> Unit) {
 }
 
 @Composable
-fun TopBar(onDeleteChat: () -> Unit) {
+fun ModeSelectionScreen(onModeSelected: (ChatMode) -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BackgroundLight)
+            .padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            text = "Select Tutor Mode",
+            style = MaterialTheme.typography.headlineMedium,
+            fontWeight = FontWeight.Bold,
+            color = TextPrimary
+        )
+        Spacer(modifier = Modifier.height(32.dp))
+        
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onModeSelected(ChatMode.ECHO_SPECIFIC) },
+            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(24.dp)) {
+                Text(
+                    text = "ECHO Specific",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = BluePrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "Specialized tutor for practical echocardiography interpretation and standard views.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextMuted
+                )
+            }
+        }
+        
+        Spacer(modifier = Modifier.height(24.dp))
+        
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onModeSelected(ChatMode.GENERAL) },
+            colors = CardDefaults.cardColors(containerColor = SurfaceWhite),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        ) {
+            Column(modifier = Modifier.padding(24.dp)) {
+                Text(
+                    text = "General Assistant",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = BluePrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "A helpful AI assistant that can answer questions on general medical and science topics.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun TopBar(onDeleteChat: () -> Unit, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -147,7 +222,7 @@ fun TopBar(onDeleteChat: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            IconButton(onClick = { /* no-op */ }) {
+            IconButton(onClick = onBack) {
                 Icon(imageVector = Icons.Default.ChevronLeft, contentDescription = "Back", tint = TextPrimary)
             }
             Column {
@@ -175,7 +250,6 @@ fun TopBar(onDeleteChat: () -> Unit) {
 @Composable
 fun ChatScreen(
     state: ChatState,
-    onQuickSuggestionClick: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = rememberLazyListState()
@@ -231,16 +305,12 @@ fun MessageBubble(message: ChatMessage) {
                     )
                     .padding(16.dp)
             ) {
-                if (message.isLoading) {
-                    Text(text = "...", color = TextMuted)
-                } else {
-                    Text(
-                        text = message.text,
-                        color = textColor,
-                        style = MaterialTheme.typography.bodyMedium,
-                        lineHeight = 20.sp
-                    )
-                }
+                Text(
+                    text = message.text,
+                    color = if (message.isLoading) TextMuted else textColor,
+                    style = MaterialTheme.typography.bodyMedium,
+                    lineHeight = 20.sp
+                )
             }
             Spacer(modifier = Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
