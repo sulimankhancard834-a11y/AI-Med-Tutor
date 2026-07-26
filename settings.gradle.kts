@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Echo Tutor"
+rootProject.name = "AI MED TUTOR"
 
 include(":app")

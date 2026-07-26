@@ -3,9 +3,15 @@ package com.example
 import kotlinx.coroutines.flow.Flow
 
 class MessageRepository(private val messageDao: MessageDao) {
-    val allMessages: Flow<List<MessageEntity>> = messageDao.getAllMessages()
+    fun getSessions(mode: String): Flow<List<ChatSessionEntity>> = messageDao.getSessions(mode)
+    
+    suspend fun insertSession(session: ChatSessionEntity): Long = messageDao.insertSession(session)
+    
+    suspend fun deleteSession(sessionId: Long) = messageDao.deleteSession(sessionId)
+    
+    fun getMessages(sessionId: Long): Flow<List<MessageEntity>> = messageDao.getMessages(sessionId)
 
-    suspend fun insert(message: MessageEntity) = messageDao.insertMessage(message)
+    suspend fun insertMessage(message: MessageEntity) = messageDao.insertMessage(message)
 
-    suspend fun clearHistory() = messageDao.deleteAllMessages()
+    suspend fun deleteMessages(sessionId: Long) = messageDao.deleteMessages(sessionId)
 }

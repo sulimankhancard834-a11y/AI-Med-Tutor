@@ -4,11 +4,15 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 enum class ChatMode {
     GENERAL, ECHO_SPECIFIC
@@ -24,7 +28,9 @@ data class ChatMessage(
 data class ChatState(
     val messages: List<ChatMessage> = emptyList(),
     val isSending: Boolean = false,
-    val currentMode: ChatMode = ChatMode.ECHO_SPECIFIC
+    val currentMode: ChatMode = ChatMode.ECHO_SPECIFIC,
+    val currentSessionId: Long? = null,
+    val sessions: List<ChatSessionEntity> = emptyList()
 )
 
 class EchoTutorViewModel(application: Application) : AndroidViewModel(application) {
@@ -32,12 +38,15 @@ class EchoTutorViewModel(application: Application) : AndroidViewModel(applicatio
     private val db = Room.databaseBuilder(
         application,
         AppDatabase::class.java, "echo-tutor-db"
-    ).build()
+    ).fallbackToDestructiveMigration().build()
     
     private val repository = MessageRepository(db.messageDao())
 
     private val _state = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = _state.asStateFlow()
+    
+    private var sessionsJob: Job? = null
+    private var messagesJob: Job? = null
 
     private val echoSystemPromptText = """
         You are a specialized Echocardiography Tutor for students at the KMU Institute of Health Sciences Swabi. 
@@ -67,33 +76,6 @@ class EchoTutorViewModel(application: Application) : AndroidViewModel(applicatio
         - Write naturally and professionally.
     """.trimIndent()
 
-    init {
-        viewModelScope.launch {
-            repository.allMessages.collect { entities ->
-                val historyMessages = entities.map { 
-                    ChatMessage(
-                        id = "msg_${it.id}",
-                        text = it.text,
-                        isFromUser = it.isFromUser
-                    )
-                }
-                
-                val welcomeMsg = getWelcomeMessage(_state.value.currentMode)
-                
-                if (historyMessages.isEmpty()) {
-                    _state.update {
-                        it.copy(messages = listOf(welcomeMsg))
-                    }
-                } else {
-                    _state.update { state ->
-                        val loadingMsgs = state.messages.filter { it.isLoading }
-                        state.copy(messages = listOf(welcomeMsg) + historyMessages + loadingMsgs)
-                    }
-                }
-            }
-        }
-    }
-    
     private fun getWelcomeMessage(mode: ChatMode): ChatMessage {
         val text = if (mode == ChatMode.ECHO_SPECIFIC) {
             "Hello, student! I'm your specialized Echocardiography Tutor. Ready to master cardiac imaging at KMU?\n\nWhich view would you like to analyze today?"
@@ -108,29 +90,79 @@ class EchoTutorViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun setMode(mode: ChatMode) {
-        _state.update { it.copy(currentMode = mode) }
-        
-        // Update welcome message if history is empty
-        viewModelScope.launch {
-            // We can just rely on the UI to show the correct welcome msg or we update it in state
-            val welcomeMsg = getWelcomeMessage(mode)
-            _state.update { state ->
-                val updatedMessages = state.messages.map { 
-                    if (it.id == "msg_init") welcomeMsg else it
+        _state.update { it.copy(currentMode = mode, messages = emptyList(), currentSessionId = null) }
+        sessionsJob?.cancel()
+        sessionsJob = viewModelScope.launch {
+            repository.getSessions(mode.name).collect { sessions ->
+                _state.update { it.copy(sessions = sessions) }
+                if (_state.value.currentSessionId == null) {
+                    if (sessions.isNotEmpty()) {
+                        loadSession(sessions.first().id)
+                    } else {
+                        createNewSession()
+                    }
                 }
-                state.copy(messages = updatedMessages)
+            }
+        }
+    }
+
+    fun createNewSession() {
+        viewModelScope.launch {
+            val title = "Chat ${SimpleDateFormat("MMM dd, HH:mm", Locale.getDefault()).format(Date())}"
+            val newSession = ChatSessionEntity(mode = _state.value.currentMode.name, title = title)
+            val id = repository.insertSession(newSession)
+            loadSession(id)
+        }
+    }
+
+    fun loadSession(sessionId: Long) {
+        _state.update { it.copy(currentSessionId = sessionId) }
+        messagesJob?.cancel()
+        messagesJob = viewModelScope.launch {
+            repository.getMessages(sessionId).collect { entities ->
+                val historyMessages = entities.map { 
+                    ChatMessage(
+                        id = "msg_${it.id}",
+                        text = it.text,
+                        isFromUser = it.isFromUser
+                    )
+                }
+                
+                val welcomeMsg = getWelcomeMessage(_state.value.currentMode)
+                
+                _state.update { state ->
+                    val loadingMsgs = state.messages.filter { it.isLoading }
+                    state.copy(messages = listOf(welcomeMsg) + historyMessages + loadingMsgs)
+                }
+            }
+        }
+    }
+
+    fun deleteCurrentSession() {
+        viewModelScope.launch {
+            _state.value.currentSessionId?.let { id ->
+                repository.deleteSession(id)
+                repository.deleteMessages(id)
+                _state.update { it.copy(currentSessionId = null, messages = emptyList()) }
+                
+                val remaining = _state.value.sessions.filter { it.id != id }
+                if (remaining.isEmpty()) {
+                    createNewSession()
+                } else {
+                    loadSession(remaining.first().id)
+                }
             }
         }
     }
 
     fun clearChat() {
-        viewModelScope.launch {
-            repository.clearHistory()
-        }
+        // Clear chat now effectively means deleting the current session.
+        deleteCurrentSession()
     }
 
     fun sendMessage(text: String) {
         if (text.isBlank() || _state.value.isSending) return
+        val sessionId = _state.value.currentSessionId ?: return
 
         val loadingMessageId = "msg_load_${System.currentTimeMillis()}"
         val loadingMessage = ChatMessage(
@@ -140,6 +172,7 @@ class EchoTutorViewModel(application: Application) : AndroidViewModel(applicatio
             isLoading = true
         )
 
+        // Optimistically add loading to UI
         _state.update {
             it.copy(
                 messages = it.messages + ChatMessage(
@@ -153,10 +186,10 @@ class EchoTutorViewModel(application: Application) : AndroidViewModel(applicatio
 
         viewModelScope.launch {
             try {
-                repository.insert(MessageEntity(text = text, isFromUser = true))
+                repository.insertMessage(MessageEntity(sessionId = sessionId, text = text, isFromUser = true))
 
                 val history = _state.value.messages
-                    .filter { !it.isLoading && it.id != "msg_init" }
+                    .filter { !it.isLoading && it.id != "msg_init" && !it.id.startsWith("temp_") }
                     .map { 
                         Content(
                             role = if (it.isFromUser) "user" else "model",
@@ -187,10 +220,8 @@ class EchoTutorViewModel(application: Application) : AndroidViewModel(applicatio
                 val replyText = response.candidates?.firstOrNull()?.content?.parts?.firstOrNull()?.text 
                     ?: "Sorry, I couldn't generate a response."
 
-                // Save model response to DB
-                repository.insert(MessageEntity(text = replyText, isFromUser = false))
+                repository.insertMessage(MessageEntity(sessionId = sessionId, text = replyText, isFromUser = false))
                 
-                // Remove loading message from UI
                 _state.update { current ->
                     current.copy(
                         messages = current.messages.filter { it.id != loadingMessageId },

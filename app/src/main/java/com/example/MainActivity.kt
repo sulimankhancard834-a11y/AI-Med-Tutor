@@ -1,12 +1,10 @@
 package com.example
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -17,24 +15,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -43,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.theme.*
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,26 +53,70 @@ class MainActivity : ComponentActivity() {
                 currentScreen = "chat"
             })
         } else {
-            Scaffold(
-              modifier = Modifier.fillMaxSize(),
-              topBar = { TopBar(
-                  onDeleteChat = { viewModel.clearChat() },
-                  onBack = { currentScreen = "mode_selection" }
-              ) },
-              bottomBar = { 
-                InputArea(
-                    onSend = { text -> viewModel.sendMessage(text) },
-                    isSending = state.isSending
-                )
-              },
-              containerColor = BackgroundLight
-            ) { innerPadding ->
-              ChatScreen(
-                  state = state,
-                  modifier = Modifier
-                      .padding(innerPadding)
-                      .fillMaxSize()
-              )
+            val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+            val scope = rememberCoroutineScope()
+            
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    ModalDrawerSheet {
+                        Text(
+                            text = "Chat History",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                        Button(
+                            onClick = { 
+                                viewModel.createNewSession()
+                                scope.launch { drawerState.close() }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                                .fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = BluePrimary)
+                        ) {
+                            Text("New Chat")
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                        LazyColumn {
+                            items(state.sessions) { session ->
+                                NavigationDrawerItem(
+                                    label = { Text(session.title) },
+                                    selected = session.id == state.currentSessionId,
+                                    onClick = { 
+                                        viewModel.loadSession(session.id) 
+                                        scope.launch { drawerState.close() }
+                                    },
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            ) {
+                Scaffold(
+                  modifier = Modifier.fillMaxSize(),
+                  topBar = { TopBar(
+                      title = if (state.currentMode == ChatMode.ECHO_SPECIFIC) "ECHO Specific" else "General Assistant",
+                      onOpenDrawer = { scope.launch { drawerState.open() } },
+                      onDeleteChat = { viewModel.deleteCurrentSession() },
+                      onBack = { currentScreen = "mode_selection" }
+                  ) },
+                  bottomBar = { 
+                    InputArea(
+                        onSend = { text -> viewModel.sendMessage(text) },
+                        isSending = state.isSending
+                    )
+                  },
+                  containerColor = BackgroundLight
+                ) { innerPadding ->
+                  ChatScreen(
+                      state = state,
+                      modifier = Modifier
+                          .padding(innerPadding)
+                          .fillMaxSize()
+                  )
+                }
             }
         }
       }
@@ -115,14 +150,14 @@ fun HomeScreen(onStart: () -> Unit) {
         }
         Spacer(modifier = Modifier.height(32.dp))
         Text(
-            text = "Echo Tutor",
+            text = "AI MED TUTOR",
             style = MaterialTheme.typography.headlineLarge,
             fontWeight = FontWeight.Bold,
             color = TextPrimary
         )
         Spacer(modifier = Modifier.height(16.dp))
         Text(
-            text = "Master echocardiography with your AI clinical assistant. Learn standard views and practical interpretation.",
+            text = "Master medical concepts with your AI clinical assistant. Learn standard practices and practical interpretation.",
             style = MaterialTheme.typography.bodyLarge,
             color = TextMuted,
             textAlign = TextAlign.Center,
@@ -211,7 +246,7 @@ fun ModeSelectionScreen(onModeSelected: (ChatMode) -> Unit) {
 }
 
 @Composable
-fun TopBar(onDeleteChat: () -> Unit, onBack: () -> Unit) {
+fun TopBar(title: String, onOpenDrawer: () -> Unit, onDeleteChat: () -> Unit, onBack: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -221,27 +256,22 @@ fun TopBar(onDeleteChat: () -> Unit, onBack: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             IconButton(onClick = onBack) {
                 Icon(imageVector = Icons.Default.ChevronLeft, contentDescription = "Back", tint = TextPrimary)
             }
+            IconButton(onClick = onOpenDrawer) {
+                Icon(imageVector = Icons.Default.Menu, contentDescription = "History", tint = TextPrimary)
+            }
+            Spacer(modifier = Modifier.width(4.dp))
             Column {
-                Text(text = "Echo Tutor", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextPrimary)
-                Text(text = "KMU IHS Swabi", style = MaterialTheme.typography.bodySmall, color = TextMuted)
+                Text(text = "AI MED TUTOR", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium, color = TextPrimary)
+                Text(text = title, style = MaterialTheme.typography.bodySmall, color = TextMuted)
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onDeleteChat) {
-                Icon(imageVector = Icons.Default.Delete, contentDescription = "Clear Chat", tint = TextPrimary)
-            }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(BlueSecondary),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(imageVector = Icons.Default.AccountCircle, contentDescription = "User Avatar", tint = TextSecondary)
+                Icon(imageVector = Icons.Default.Delete, contentDescription = "Delete Chat", tint = TextPrimary)
             }
         }
     }
@@ -260,18 +290,14 @@ fun ChatScreen(
         }
     }
 
-    Column(modifier = modifier) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            items(state.messages, key = { it.id }) { message ->
-                MessageBubble(message)
-            }
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        items(state.messages) { message ->
+            MessageBubble(message = message)
         }
     }
 }
@@ -279,30 +305,44 @@ fun ChatScreen(
 @Composable
 fun MessageBubble(message: ChatMessage) {
     val isUser = message.isFromUser
-    val clipboardManager = LocalClipboardManager.current
-    val context = LocalContext.current
+    val backgroundColor = if (isUser) BluePrimary else SurfaceWhite
+    val textColor = if (isUser) SurfaceWhite else TextPrimary
     
-    val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val backgroundColor = if (isUser) BlueSecondary else SurfaceWhite
-    val textColor = if (isUser) TextSecondary else TextPrimary
-    
-    val shape = if (isUser) {
-        RoundedCornerShape(16.dp, 0.dp, 16.dp, 16.dp)
-    } else {
-        RoundedCornerShape(0.dp, 16.dp, 16.dp, 16.dp)
-    }
-
-    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = alignment) {
-        Column(horizontalAlignment = if (isUser) Alignment.End else Alignment.Start) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start
+    ) {
+        if (!isUser) {
             Box(
                 modifier = Modifier
-                    .widthIn(max = 300.dp)
-                    .background(backgroundColor, shape)
-                    .border(
-                        width = if (isUser) 0.dp else 1.dp,
-                        color = if (isUser) Color.Transparent else BorderLight,
-                        shape = shape
+                    .size(36.dp)
+                    .background(BlueSecondary, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Favorite,
+                    contentDescription = "AI",
+                    tint = BluePrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        
+        Column(
+            modifier = Modifier.weight(1f, fill = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = 20.dp,
+                            topEnd = 20.dp,
+                            bottomStart = if (isUser) 20.dp else 4.dp,
+                            bottomEnd = if (isUser) 4.dp else 20.dp
+                        )
                     )
+                    .background(backgroundColor)
                     .padding(16.dp)
             ) {
                 Text(
@@ -315,105 +355,87 @@ fun MessageBubble(message: ChatMessage) {
             Spacer(modifier = Modifier.height(4.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "Just now",
-                    color = TextMuted,
-                    style = MaterialTheme.typography.labelSmall
+                    text = if (isUser) "You" else "AI Med Tutor",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
                 )
-                if (!isUser && !message.isLoading) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    IconButton(
-                        onClick = { clipboardManager.setText(AnnotatedString(message.text)) },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.ContentCopy,
-                            contentDescription = "Copy Response",
-                            tint = TextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(
-                        onClick = {
-                            val sendIntent = Intent().apply {
-                                action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_TEXT, message.text)
-                                type = "text/plain"
-                            }
-                            val shareIntent = Intent.createChooser(sendIntent, null)
-                            context.startActivity(shareIntent)
-                        },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Share,
-                            contentDescription = "Share Response",
-                            tint = TextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
             }
         }
     }
 }
 
 @Composable
-fun InputArea(
-    onSend: (String) -> Unit,
-    isSending: Boolean
-) {
+fun InputArea(onSend: (String) -> Unit, isSending: Boolean) {
     var text by remember { mutableStateOf("") }
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(BackgroundLight)
-            .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp)
-            .navigationBarsPadding(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Surface(
+        color = SurfaceWhite,
+        shadowElevation = 8.dp,
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
-                .weight(1f)
-                .height(56.dp)
-                .background(SurfaceWhite, CircleShape)
-                .border(1.dp, BorderLight, CircleShape)
-                .padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .fillMaxWidth(),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            BasicTextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier.weight(1f).padding(start = 8.dp),
-                textStyle = TextStyle(color = TextPrimary, fontSize = 16.sp),
-                cursorBrush = SolidColor(BluePrimary),
-                decorationBox = { innerTextField ->
-                    if (text.isEmpty()) {
-                        Text("Type your clinical query...", color = TextMuted, fontSize = 14.sp)
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .background(BackgroundLight, RoundedCornerShape(24.dp))
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                BasicTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = TextStyle(
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        lineHeight = 24.sp
+                    ),
+                    maxLines = 4,
+                    cursorBrush = SolidColor(BluePrimary),
+                    decorationBox = { innerTextField ->
+                        if (text.isEmpty()) {
+                            Text(
+                                text = "Ask a question...",
+                                color = TextMuted,
+                                fontSize = 16.sp
+                            )
+                        }
+                        innerTextField()
                     }
-                    innerTextField()
+                )
+            }
+            
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(if (text.isNotBlank() && !isSending) BluePrimary else BlueSecondary)
+                    .clickable(enabled = text.isNotBlank() && !isSending) {
+                        onSend(text)
+                        text = ""
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                if (isSending) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(24.dp),
+                        color = BluePrimary,
+                        strokeWidth = 2.dp
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "Send",
+                        tint = if (text.isNotBlank()) SurfaceWhite else BluePrimary.copy(alpha = 0.5f)
+                    )
                 }
-            )
-        }
-        
-        Box(
-            modifier = Modifier
-                .size(56.dp)
-                .clip(CircleShape)
-                .background(if (isSending || text.isBlank()) TextMuted.copy(alpha = 0.5f) else BluePrimary)
-                .clickable(enabled = !isSending && text.isNotBlank()) {
-                    onSend(text)
-                    text = ""
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.Send,
-                contentDescription = "Send",
-                tint = Color.White
-            )
+            }
         }
     }
 }
